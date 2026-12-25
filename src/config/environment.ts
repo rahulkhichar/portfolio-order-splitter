@@ -1,0 +1,47 @@
+import { plainToInstance } from 'class-transformer';
+import {
+  IsInt,
+  IsNumber,
+  IsTimeZone,
+  Max,
+  Min,
+  validateSync,
+} from 'class-validator';
+
+export class Environment {
+  @IsInt()
+  @Min(0)
+  @Max(65535)
+  PORT: number = 3000;
+
+  /** Decimal places allowed in a share quantity. */
+  @IsInt()
+  @Min(0)
+  @Max(8)
+  QUANTITY_DECIMAL_PLACES: number = 3;
+
+  /** Price in USD used when the partner does not send one. */
+  @IsNumber({ maxDecimalPlaces: 4 })
+  @Min(0.01)
+  DEFAULT_STOCK_PRICE: number = 100;
+
+  /** Decides which calendar day it is for the market. */
+  @IsTimeZone()
+  MARKET_TIME_ZONE: string = 'America/New_York';
+}
+
+/** Stops the application at startup if a setting is invalid. */
+export function validateEnvironment(raw: Record<string, unknown>): Environment {
+  const environment = plainToInstance(Environment, raw, {
+    enableImplicitConversion: true,
+    exposeDefaultValues: true,
+  });
+  const errors = validateSync(environment);
+  if (errors.length > 0) {
+    const details = errors.flatMap((error) =>
+      Object.values(error.constraints ?? {}),
+    );
+    throw new Error(`Invalid configuration: ${details.join('; ')}`);
+  }
+  return environment;
+}

@@ -7,6 +7,8 @@ export default defineConfig({
   test: {
     globals: true,
     root: './',
+    // The application gets this from NestJS; plain unit tests need it too.
+    setupFiles: ['reflect-metadata'],
     include: ['**/*.spec.ts'],
   },
 });
