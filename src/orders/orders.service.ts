@@ -8,6 +8,7 @@ import { ConfigService } from '@nestjs/config';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Environment } from '../config/environment.js';
+import { WriteQueue } from '../database/write-queue.js';
 import { CreateOrderDto } from './dto/create-order.dto.js';
 import { ListOrdersDto } from './dto/list-orders.dto.js';
 import {
@@ -17,43 +18,60 @@ import {
 } from './dto/order-response.dto.js';
 import { Order } from './entities/order.entity.js';
 import { getExecutionDate } from './execution-date.js';
+import { fingerprintOrder } from './order-fingerprint.js';
 import { InvalidOrderError, SplitLine, splitOrder } from './order-splitter.js';
+
+export interface CreateOrderResult {
+  order: OrderResponse;
+  /** True when the order already existed and nothing new was saved. */
+  replayed: boolean;
+}
 
 @Injectable()
 export class OrdersService {
   constructor(
     @InjectRepository(Order) private readonly orders: Repository<Order>,
+    private readonly writes: WriteQueue,
     private readonly config: ConfigService<Environment, true>,
   ) {}
 
-  async create(dto: CreateOrderDto): Promise<OrderResponse> {
-    const now = new Date();
-    const lines = this.split(dto);
+  /** Creates the order, or returns the one already saved under this key. */
+  create(
+    partnerId: string,
+    idempotencyKey: string,
+    dto: CreateOrderDto,
+  ): Promise<CreateOrderResult> {
+    const fingerprint = fingerprintOrder(dto);
+    const findReplay = () =>
+      this.findReplay(partnerId, idempotencyKey, fingerprint);
 
-    const order = await this.orders.save(
-      this.orders.create({
-        id: randomUUID(),
-        type: dto.type,
-        amount: dto.amount.toString(),
-        executionDate: getExecutionDate(
-          now,
-          this.config.get('MARKET_TIME_ZONE', { infer: true }),
-        ),
-        createdAt: now,
-        lines: lines.map((line) => ({
-          symbol: line.symbol,
-          weight: line.weight.toFixed(),
-          amount: line.amount.toFixed(),
-          price: line.price.toFixed(),
-          quantity: line.quantity.toFixed(),
-        })),
-      }),
-    );
-    return toOrderResponse(order);
+    return this.writes.run(async () => {
+      const replay = await findReplay();
+      if (replay) {
+        return replay;
+      }
+
+      const order = this.build(partnerId, idempotencyKey, fingerprint, dto);
+      try {
+        await this.orders.save(order);
+      } catch (error) {
+        // Another instance may have saved the same key since the check above.
+        const winner = await findReplay();
+        if (winner) {
+          return winner;
+        }
+        throw error;
+      }
+      return { order: toOrderResponse(order), replayed: false };
+    });
   }
 
-  async findAll({ limit, offset }: ListOrdersDto): Promise<OrderListResponse> {
+  async findAll(
+    partnerId: string,
+    { limit, offset }: ListOrdersDto,
+  ): Promise<OrderListResponse> {
     const [orders, total] = await this.orders.findAndCount({
+      where: { partnerId },
       relations: { lines: true },
       order: { sequence: 'DESC' },
       take: limit,
@@ -62,15 +80,64 @@ export class OrdersService {
     return { data: orders.map(toOrderResponse), total, limit, offset };
   }
 
-  async findOne(id: string): Promise<OrderResponse> {
+  async findOne(partnerId: string, id: string): Promise<OrderResponse> {
     const order = await this.orders.findOne({
-      where: { id },
+      where: { id, partnerId },
       relations: { lines: true },
     });
     if (!order) {
       throw new NotFoundException(`Order ${id} not found`);
     }
     return toOrderResponse(order);
+  }
+
+  private async findReplay(
+    partnerId: string,
+    idempotencyKey: string,
+    fingerprint: string,
+  ): Promise<CreateOrderResult | undefined> {
+    const order = await this.orders.findOne({
+      where: { partnerId, idempotencyKey },
+      relations: { lines: true },
+    });
+    if (!order) {
+      return undefined;
+    }
+    if (order.fingerprint !== fingerprint) {
+      throw new UnprocessableEntityException(
+        'This Idempotency-Key was already used for a different order',
+      );
+    }
+    return { order: toOrderResponse(order), replayed: true };
+  }
+
+  private build(
+    partnerId: string,
+    idempotencyKey: string,
+    fingerprint: string,
+    dto: CreateOrderDto,
+  ): Order {
+    const now = new Date();
+    return this.orders.create({
+      id: randomUUID(),
+      partnerId,
+      idempotencyKey,
+      fingerprint,
+      type: dto.type,
+      amount: dto.amount.toString(),
+      executionDate: getExecutionDate(
+        now,
+        this.config.get('MARKET_TIME_ZONE', { infer: true }),
+      ),
+      createdAt: now,
+      lines: this.split(dto).map((line) => ({
+        symbol: line.symbol,
+        weight: line.weight.toFixed(),
+        amount: line.amount.toFixed(),
+        price: line.price.toFixed(),
+        quantity: line.quantity.toFixed(),
+      })),
+    });
   }
 
   private split(dto: CreateOrderDto): SplitLine[] {

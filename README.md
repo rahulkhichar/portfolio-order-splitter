@@ -35,6 +35,13 @@ If the order arrives on a Saturday, it should be executed on Monday.
 4. Use a fixed price of $100 per stock, unless the partner sends a market price. The partner's price wins.
 5. Keep the number of decimal places for shares configurable (for example 3 today, 7 later).
 
+**Added beyond the brief**
+
+1. Only known partners can call the API, and every request is signed (API key and HMAC).
+2. A partner sees only its own orders.
+3. A retried request never creates a second order (idempotency key).
+4. Optionally, a partner can call only from its own IP addresses.
+
 **Technical**
 
 1. Follow RESTful conventions.
@@ -48,21 +55,32 @@ Requires Node.js 22.13 or later. No database installation or Docker is needed.
 
 ```bash
 npm ci
+cp .env.example .env   # settings with a demo partner
 npm run start:dev
+```
+
+In a second terminal, send a signed request as the demo partner:
+
+```bash
+npm run partner -- POST /orders '{"type":"BUY","amount":100,"portfolio":[{"symbol":"AAPL","weight":60},{"symbol":"TSLA","weight":40}]}'
+npm run partner -- GET /orders
 ```
 
 For a production build: `npm run build`, then `npm run start:prod`.
 
 ### Settings
 
-All settings are optional environment variables. They can also go in a `.env` file (see `.env.example`). An invalid value stops the application at startup.
+Settings are environment variables or lines in the `.env` file. Only `PARTNERS` is required, so the API can never start open to everyone. An invalid value stops the application at startup.
 
-| Variable                  | Default            | Meaning                                            |
-| ------------------------- | ------------------ | -------------------------------------------------- |
-| `PORT`                    | `3000`             | HTTP port                                          |
-| `QUANTITY_DECIMAL_PLACES` | `3`                | Decimal places allowed in a share quantity, 0 to 8 |
-| `DEFAULT_STOCK_PRICE`     | `100`              | Price in USD when the partner does not send one    |
-| `MARKET_TIME_ZONE`        | `America/New_York` | Decides which day it is for the market             |
+| Variable                    | Default            | Meaning                                                                     |
+| --------------------------- | ------------------ | --------------------------------------------------------------------------- |
+| `PORT`                      | `3000`             | HTTP port                                                                   |
+| `QUANTITY_DECIMAL_PLACES`   | `3`                | Decimal places allowed in a share quantity, 0 to 8                          |
+| `DEFAULT_STOCK_PRICE`       | `100`              | Price in USD when the partner does not send one                             |
+| `MARKET_TIME_ZONE`          | `America/New_York` | Decides which day it is for the market                                      |
+| `PARTNERS`                  | none, required     | JSON list of partners, see [Partners](#partners)                            |
+| `SIGNATURE_MAX_AGE_SECONDS` | `300`              | How many seconds a signed request stays valid                               |
+| `TRUSTED_PROXIES`           | `0`                | Number of proxies in front of the API. With 0, `X-Forwarded-For` is ignored |
 
 ## 4. API
 
@@ -74,6 +92,51 @@ Requests and responses are JSON. The base path is `/api/v1`.
 | `GET /orders`     | Past orders, newest first                 |
 | `GET /orders/:id` | One order                                 |
 | `GET /health`     | Checks that the service and database work |
+
+All `/orders` requests must be signed. `/health` is open.
+
+### Partners
+
+Each entry in `PARTNERS` has:
+
+| Field        | Required | Meaning                                                                       |
+| ------------ | -------- | ----------------------------------------------------------------------------- |
+| `id`         | yes      | Saved on every order. It comes from the API key, never from the request body  |
+| `apiKey`     | yes      | Says who is calling. At least 16 characters                                   |
+| `secret`     | yes      | Signs requests and is never sent. At least 32 characters                      |
+| `allowedIps` | no       | IP addresses or CIDR ranges the partner may call from. Any address if missing |
+
+### Sign a request
+
+| Header            | Value                                                                    |
+| ----------------- | ------------------------------------------------------------------------ |
+| `X-Api-Key`       | The partner's API key                                                    |
+| `X-Timestamp`     | Unix time in seconds                                                     |
+| `X-Signature`     | HMAC-SHA256 of the message below with the partner's secret, in hex       |
+| `Idempotency-Key` | Only for `POST /orders`: a unique id for this order, 8 to 128 characters |
+
+The message is these five lines joined with `\n`. Leave the idempotency key line empty when it is not sent.
+
+```text
+1798372800                  timestamp
+POST                        method
+/api/v1/orders              path, including any query string
+order-0001                  idempotency key
+<SHA-256 of the body>       in hex, of the exact bytes sent (empty body for GET)
+```
+
+[scripts/partner-request.mjs](scripts/partner-request.mjs) is a working client in plain Node.js that partners can copy.
+
+### Retry safely
+
+Send the same `Idempotency-Key` when retrying after a timeout. The retry needs a new timestamp and signature.
+
+| Situation                              | Result                                                                   |
+| -------------------------------------- | ------------------------------------------------------------------------ |
+| New key                                | `201`, the order is created                                              |
+| Same key, same order                   | `201` with the original order and the header `Idempotent-Replayed: true` |
+| Same key, different order              | `422`, nothing is created                                                |
+| The first attempt was rejected (`4xx`) | The key was not used up, so it can be sent again                         |
 
 ### Create an order
 
@@ -87,9 +150,7 @@ Requests and responses are JSON. The base path is `/api/v1`.
 | `portfolio[].price`  | number | no       | USD, 0.01 or more; used instead of the default price |
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/orders \
-  -H 'Content-Type: application/json' \
-  -d '{
+npm run partner -- POST /orders '{
     "type": "BUY",
     "amount": 100,
     "portfolio": [
@@ -132,7 +193,7 @@ curl -X POST http://localhost:3000/api/v1/orders \
 `limit` is 1 to 100 (default 20). `offset` skips that many orders (default 0).
 
 ```bash
-curl 'http://localhost:3000/api/v1/orders?limit=10&offset=0'
+npm run partner -- GET '/orders?limit=10&offset=0'
 ```
 
 `200 OK`: `{ "data": [ ...orders ], "total": 1, "limit": 10, "offset": 0 }`
@@ -140,16 +201,18 @@ curl 'http://localhost:3000/api/v1/orders?limit=10&offset=0'
 ### Get one order
 
 ```bash
-curl http://localhost:3000/api/v1/orders/25078fb4-6a61-464e-b2bf-59f1432708af
+npm run partner -- GET /orders/25078fb4-6a61-464e-b2bf-59f1432708af
 ```
 
 ### Errors
 
-| Status | When                                                                                                 |
-| ------ | ---------------------------------------------------------------------------------------------------- |
-| `400`  | The request is malformed: missing field, wrong type, unknown field, invalid id                       |
-| `404`  | The order does not exist                                                                             |
-| `422`  | A business rule is broken: weights not 100, repeated stock, or an amount too small to buy any shares |
+| Status | When                                                                                                                           |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `400`  | The request is malformed: missing field, wrong type, unknown field, invalid id, no idempotency key                             |
+| `401`  | Unknown API key, wrong signature, or a timestamp that is too old                                                               |
+| `403`  | The partner may not call from this IP address                                                                                  |
+| `404`  | The order does not exist, or belongs to another partner                                                                        |
+| `422`  | A business rule is broken: weights not 100, repeated stock, an amount too small to buy any shares, or a reused idempotency key |
 
 ```json
 {
@@ -169,19 +232,24 @@ Every request is logged to the console, including failed ones:
 
 ## 5. How it works
 
-1. **Validate** the request (`dto/create-order.dto.ts`).
-2. **Split the amount** in whole cents (`order-splitter.ts`). Each stock's share is rounded down, then the leftover cents go, one each, to the stocks that lost the most. The parts always add up to the total.
-3. **Work out the shares**: amount ÷ price, rounded down, so an order never costs more than its amount.
-4. **Pick the execution date** (`execution-date.ts`): today from Monday to Friday, otherwise the next Monday, using the market's calendar day.
-5. **Save** the order and its lines together in one transaction, then return them.
+1. **Authenticate** the partner (`auth/partner-auth.guard.ts`): API key, signature, timestamp, then IP address. New routes are protected by default.
+2. **Validate** the request (`dto/create-order.dto.ts`).
+3. **Check the idempotency key**. If the order already exists, return it and stop.
+4. **Split the amount** in whole cents (`order-splitter.ts`). Each stock's share is rounded down, then the leftover cents go, one each, to the stocks that lost the most. The parts always add up to the total.
+5. **Work out the shares**: amount ÷ price, rounded down, so an order never costs more than its amount.
+6. **Pick the execution date** (`execution-date.ts`): today from Monday to Friday, otherwise the next Monday, using the market's calendar day.
+7. **Save** the order and its lines together in one transaction, then return them. A unique index on partner and idempotency key is the final guard against duplicates.
 
 ```text
 src/
+  auth/       signature check for every request
   common/     response time logging
   config/     settings and their validation
-  database/   in-memory database
+  database/   in-memory database and write queue
   health/     health check
   orders/     splitting, execution date, storage and API
+  partners/   partner list and IP check
+scripts/      example partner client
 test/         end-to-end tests
 ```
 

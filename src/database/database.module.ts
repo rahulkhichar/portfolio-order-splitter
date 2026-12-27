@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { WriteQueue } from './write-queue.js';
 
 /**
  * In-memory SQLite (sql.js): data must not survive an application restart,
@@ -13,5 +14,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
       synchronize: true,
     }),
   ],
+  providers: [WriteQueue],
+  exports: [WriteQueue],
 })
 export class DatabaseModule {}

@@ -1,7 +1,9 @@
 import { plainToInstance } from 'class-transformer';
 import {
   IsInt,
+  IsNotEmpty,
   IsNumber,
+  IsString,
   IsTimeZone,
   Max,
   Min,
@@ -28,6 +30,26 @@ export class Environment {
   /** Decides which calendar day it is for the market. */
   @IsTimeZone()
   MARKET_TIME_ZONE: string = 'America/New_York';
+
+  /** JSON list of partners. No default, so the API can never start open. */
+  @IsString()
+  @IsNotEmpty({ message: 'PARTNERS is required, see .env.example' })
+  PARTNERS: string;
+
+  /** How far a request's timestamp may be from the server's clock. */
+  @IsInt()
+  @Min(1)
+  @Max(3600)
+  SIGNATURE_MAX_AGE_SECONDS: number = 300;
+
+  /**
+   * Number of proxies in front of the API. With 0, X-Forwarded-For is ignored,
+   * because any caller could fake it to get past the IP check.
+   */
+  @IsInt()
+  @Min(0)
+  @Max(10)
+  TRUSTED_PROXIES: number = 0;
 }
 
 /** Stops the application at startup if a setting is invalid. */

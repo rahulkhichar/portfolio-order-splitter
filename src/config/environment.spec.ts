@@ -1,17 +1,22 @@
 import { validateEnvironment } from './environment.js';
 
+const required = { PARTNERS: '[]' };
+
 describe('validateEnvironment', () => {
   it('uses the defaults when nothing is set', () => {
-    expect(validateEnvironment({})).toMatchObject({
+    expect(validateEnvironment(required)).toMatchObject({
       PORT: 3000,
       QUANTITY_DECIMAL_PLACES: 3,
       DEFAULT_STOCK_PRICE: 100,
       MARKET_TIME_ZONE: 'America/New_York',
+      SIGNATURE_MAX_AGE_SECONDS: 300,
+      TRUSTED_PROXIES: 0,
     });
   });
 
   it('converts text values to numbers', () => {
     const environment = validateEnvironment({
+      ...required,
       QUANTITY_DECIMAL_PLACES: '7',
       DEFAULT_STOCK_PRICE: '250.5',
     });
@@ -26,7 +31,13 @@ describe('validateEnvironment', () => {
     { QUANTITY_DECIMAL_PLACES: 'three' },
     { DEFAULT_STOCK_PRICE: '0' },
     { MARKET_TIME_ZONE: 'Mars/Olympus' },
+    { PARTNERS: '' },
+    { PARTNERS: undefined },
+    { SIGNATURE_MAX_AGE_SECONDS: '0' },
+    { TRUSTED_PROXIES: '-1' },
   ])('rejects %o', (raw) => {
-    expect(() => validateEnvironment(raw)).toThrow(/Invalid configuration/);
+    expect(() => validateEnvironment({ ...required, ...raw })).toThrow(
+      /Invalid configuration/,
+    );
   });
 });

@@ -1,11 +1,10 @@
 import { INestApplication, Logger } from '@nestjs/common';
-import request from 'supertest';
-import { App } from 'supertest/types.js';
 import type {
   OrderListResponse,
   OrderResponse,
 } from '../src/orders/dto/order-response.dto.js';
 import { createApp } from './create-app.js';
+import { send } from './partner-client.js';
 
 const validOrder = {
   type: 'BUY',
@@ -17,7 +16,7 @@ const validOrder = {
 };
 
 describe('Orders (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: INestApplication;
 
   // A new application per test also gives each test an empty database.
   beforeEach(async () => {
@@ -31,9 +30,8 @@ describe('Orders (e2e)', () => {
   });
 
   const post = (body: object) =>
-    request(app.getHttpServer()).post('/api/v1/orders').send(body);
-  const get = (path = '') =>
-    request(app.getHttpServer()).get(`/api/v1/orders${path}`);
+    send(app, 'POST', '/api/v1/orders', { body: JSON.stringify(body) });
+  const get = (path = '') => send(app, 'GET', `/api/v1/orders${path}`);
 
   describe('POST /orders', () => {
     it.each(['BUY', 'SELL'])('creates a %s order', async (type) => {
@@ -138,11 +136,7 @@ describe('Orders (e2e)', () => {
     });
 
     it('returns 400 for broken JSON', () =>
-      request(app.getHttpServer())
-        .post('/api/v1/orders')
-        .set('Content-Type', 'application/json')
-        .send('{"type":')
-        .expect(400));
+      send(app, 'POST', '/api/v1/orders', { body: '{"type":' }).expect(400));
 
     it('saves every order when many arrive at once', async () => {
       const responses = await Promise.all(

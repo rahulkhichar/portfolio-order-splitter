@@ -1,10 +1,9 @@
-import { INestApplication } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import request from 'supertest';
-import { App } from 'supertest/types.js';
 import { createApp } from './create-app.js';
 
 describe('Health (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestExpressApplication;
 
   beforeAll(async () => {
     app = await createApp();
@@ -14,7 +13,7 @@ describe('Health (e2e)', () => {
     await app.close();
   });
 
-  it('GET /api/v1/health returns ok when the database responds', () =>
+  it('GET /api/v1/health needs no signature', () =>
     request(app.getHttpServer())
       .get('/api/v1/health')
       .expect(200)
