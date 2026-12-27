@@ -9,6 +9,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { Reflector } from '@nestjs/core';
 import { Environment } from '../config/environment.js';
+import { currentRequest } from '../logging/request-context.js';
 import { PartnersService } from '../partners/partners.service.js';
 import type { PartnerRequest } from './partner-request.js';
 import { IS_PUBLIC } from './public.decorator.js';
@@ -65,17 +66,24 @@ export class PartnerAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid API key or signature');
     }
 
+    // From here on every log line of this request names the partner.
+    const logContext = currentRequest();
+    if (logContext) {
+      logContext.partnerId = partner.id;
+    }
+
     // Checked after the signature, so only real partners learn these details.
     const maxAge = this.config.get('SIGNATURE_MAX_AGE_SECONDS', {
       infer: true,
     });
     if (!isFresh(timestamp, new Date(), maxAge)) {
+      this.logger.warn('Timestamp too far from the current time');
       throw new UnauthorizedException(
         `X-Timestamp must be Unix time in seconds, within ${maxAge} seconds of now`,
       );
     }
     if (!this.partners.mayCallFrom(partner, request.ip)) {
-      this.logger.warn(`${partner.id} called from blocked IP ${request.ip}`);
+      this.logger.warn(`Blocked IP ${request.ip}`);
       throw new ForbiddenException('This IP address is not allowed');
     }
 

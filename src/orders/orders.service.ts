@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   Injectable,
+  Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
@@ -29,6 +30,8 @@ export interface CreateOrderResult {
 
 @Injectable()
 export class OrdersService {
+  private readonly logger = new Logger(OrdersService.name);
+
   constructor(
     @InjectRepository(Order) private readonly orders: Repository<Order>,
     private readonly writes: WriteQueue,
@@ -62,6 +65,9 @@ export class OrdersService {
         }
         throw error;
       }
+      this.logger.log(
+        `Order ${order.id} created: ${order.type}, stocks: ${order.lines.length}, key ${idempotencyKey}`,
+      );
       return { order: toOrderResponse(order), replayed: false };
     });
   }
@@ -104,10 +110,12 @@ export class OrdersService {
       return undefined;
     }
     if (order.fingerprint !== fingerprint) {
+      this.logger.warn(`Key ${idempotencyKey} reused for a different order`);
       throw new UnprocessableEntityException(
         'This Idempotency-Key was already used for a different order',
       );
     }
+    this.logger.log(`Order ${order.id} replayed, key ${idempotencyKey}`);
     return { order: toOrderResponse(order), replayed: true };
   }
 
@@ -150,6 +158,7 @@ export class OrdersService {
       });
     } catch (error) {
       if (error instanceof InvalidOrderError) {
+        this.logger.warn(`Order rejected: ${error.message}`);
         throw new UnprocessableEntityException(error.message);
       }
       throw error;

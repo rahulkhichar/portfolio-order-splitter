@@ -1,5 +1,6 @@
 import { plainToInstance } from 'class-transformer';
 import {
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsNumber,
@@ -50,6 +51,14 @@ export class Environment {
   @Min(0)
   @Max(10)
   TRUSTED_PROXIES: number = 0;
+
+  /** Response times are written at "log", so "warn" and "error" hide them. */
+  @IsIn(['error', 'warn', 'log', 'debug'])
+  LOG_LEVEL: 'error' | 'warn' | 'log' | 'debug' = 'log';
+
+  /** "json" writes one object per line, for log collection tools. */
+  @IsIn(['text', 'json'])
+  LOG_FORMAT: 'text' | 'json' = 'text';
 }
 
 /** Stops the application at startup if a setting is invalid. */

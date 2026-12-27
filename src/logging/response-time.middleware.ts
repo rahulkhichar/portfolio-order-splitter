@@ -1,3 +1,4 @@
+import { AsyncResource } from 'node:async_hooks';
 import { Logger } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 
@@ -10,11 +11,13 @@ export function responseTime(
   next: NextFunction,
 ): void {
   const startedAt = performance.now();
-  res.on('finish', () => {
+  const logResponse = () => {
     const elapsedMs = (performance.now() - startedAt).toFixed(2);
     logger.log(
       `${req.method} ${req.originalUrl} ${res.statusCode} ${elapsedMs} ms`,
     );
-  });
+  };
+  // 'finish' comes from the socket, so the request context must be kept.
+  res.on('finish', AsyncResource.bind(logResponse));
   next();
 }

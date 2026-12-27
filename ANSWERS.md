@@ -53,7 +53,7 @@ Four decisions shaped the rest:
 
 **Operations**
 
-- Structured logs with a request id, plus metrics and alerts on response time and error rate.
+- Central log collection (logs already have a request id and a JSON format), plus metrics and alerts on response time and error rate.
 - CI that runs lint, build and tests on every change, and gradual rollouts.
 - Several instances behind a load balancer. This works once the data is in a shared database.
 - Cursor paging for history, because a large `offset` gets slow.
@@ -63,7 +63,7 @@ Four decisions shaped the rest:
 Yes. I used Claude Code for most of the implementation. I chose the stack (TypeScript, NestJS and TypeORM), and it worked inside that.
 
 - **Project setup:** it created the NestJS project, removed template files that were not needed and set up the in-memory database.
-- **Code:** it wrote the splitter, the execution date logic, the API, the partner authentication, the idempotency handling and the settings validation. The largest remainder method for leftover cents was its suggestion.
+- **Code:** it wrote the splitter, the execution date logic, the API, the partner authentication, the idempotency handling, the logging and the settings validation. The largest remainder method for leftover cents was its suggestion.
 - **Tests:** it wrote the unit and end-to-end tests. One of them exposed the paging bug described above, which was in code it had written itself. It also broke the code on purpose in three places to check that the tests noticed.
 - **Documentation:** it drafted the README and this file.
 

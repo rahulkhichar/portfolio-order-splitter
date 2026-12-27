@@ -81,6 +81,8 @@ Settings are environment variables or lines in the `.env` file. Only `PARTNERS` 
 | `PARTNERS`                  | none, required     | JSON list of partners, see [Partners](#partners)                            |
 | `SIGNATURE_MAX_AGE_SECONDS` | `300`              | How many seconds a signed request stays valid                               |
 | `TRUSTED_PROXIES`           | `0`                | Number of proxies in front of the API. With 0, `X-Forwarded-For` is ignored |
+| `LOG_LEVEL`                 | `log`              | `error`, `warn`, `log` or `debug`. Response times need `log` or `debug`     |
+| `LOG_FORMAT`                | `text`             | `text` or `json`                                                            |
 
 ## 4. API
 
@@ -230,13 +232,19 @@ npm run partner -- GET /orders/25078fb4-6a61-464e-b2bf-59f1432708af
 }
 ```
 
-### Response times
+### Logs
 
-Every request is logged to the console, including failed ones:
+The response time of every request is logged to the console, including failed ones. Each line also has the request id and, once known, the partner id:
 
 ```text
-[ResponseTime] POST /api/v1/orders 201 0.88 ms
+[OrdersService] [6f1c2a8e-... demo-robo-advisor] Order 25078fb4-... created: BUY, stocks: 2, key order-0001
+[ResponseTime] [6f1c2a8e-... demo-robo-advisor] POST /api/v1/orders 201 0.88 ms
 ```
+
+- **Request id:** returned in the `X-Request-Id` header. A partner can send its own to match its logs with ours.
+- **Events:** order created, replayed or rejected, and failed authentication.
+- **Never logged:** API keys, secrets, signatures and request bodies.
+- **JSON:** set `LOG_FORMAT=json` for one JSON object per line.
 
 ## 5. How it works
 
@@ -251,10 +259,10 @@ Every request is logged to the console, including failed ones:
 ```text
 src/
   auth/       signature check for every request
-  common/     response time logging
   config/     settings and their validation
   database/   in-memory database and write queue
   health/     health check
+  logging/    logger, request ids and response times
   orders/     splitting, execution date, storage and API
   partners/   partner list and IP check
 scripts/      example partner client

@@ -11,6 +11,8 @@ describe('validateEnvironment', () => {
       MARKET_TIME_ZONE: 'America/New_York',
       SIGNATURE_MAX_AGE_SECONDS: 300,
       TRUSTED_PROXIES: 0,
+      LOG_LEVEL: 'log',
+      LOG_FORMAT: 'text',
     });
   });
 
@@ -35,6 +37,8 @@ describe('validateEnvironment', () => {
     { PARTNERS: undefined },
     { SIGNATURE_MAX_AGE_SECONDS: '0' },
     { TRUSTED_PROXIES: '-1' },
+    { LOG_LEVEL: 'loud' },
+    { LOG_FORMAT: 'xml' },
   ])('rejects %o', (raw) => {
     expect(() => validateEnvironment({ ...required, ...raw })).toThrow(
       /Invalid configuration/,
