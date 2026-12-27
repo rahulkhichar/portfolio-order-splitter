@@ -1,0 +1,532 @@
+{
+  "info": {
+    "name": "Portfolio Order Splitter",
+    "description": "Start the server with the demo partner first: cp .env.example .env && npm run start:dev\n\nEvery request is signed automatically by the collection's pre-request script. To use another partner, change apiKey and secret in the collection variables. Run the folders in order.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Signs every request the way a partner's server would (see README, \"Sign a request\").",
+          "const { Url } = require('postman-collection');",
+          "const hashing = require('crypto-js');",
+          "",
+          "const resolve = (text) => pm.variables.replaceIn(text || '');",
+          "const method = pm.request.method;",
+          "const path = new Url(resolve(pm.request.url.toString())).getPathWithQuery();",
+          "const body = resolve(pm.request.body && pm.request.body.raw);",
+          "const timestamp = Math.floor(Date.now() / 1000).toString();",
+          "",
+          "// Fix the key now, so the value that is signed is also the value that is sent.",
+          "const idempotencyKey = resolve(pm.request.headers.get('Idempotency-Key'));",
+          "if (idempotencyKey) {",
+          "  pm.request.headers.upsert({ key: 'Idempotency-Key', value: idempotencyKey });",
+          "  pm.collectionVariables.set('lastIdempotencyKey', idempotencyKey);",
+          "}",
+          "",
+          "const message = [timestamp, method, path, idempotencyKey, hashing.SHA256(body).toString()].join('\\n');",
+          "const signature = hashing.HmacSHA256(message, resolve('{{secret}}')).toString();",
+          "",
+          "pm.request.headers.upsert({ key: 'X-Api-Key', value: resolve('{{apiKey}}') });",
+          "pm.request.headers.upsert({ key: 'X-Timestamp', value: timestamp });",
+          "pm.request.headers.upsert({ key: 'X-Signature', value: signature });"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:3000"
+    },
+    {
+      "key": "apiKey",
+      "value": "demo-api-key-0001"
+    },
+    {
+      "key": "secret",
+      "value": "demo-secret-change-me-before-production"
+    },
+    {
+      "key": "buyOrderKey",
+      "value": ""
+    },
+    {
+      "key": "lastIdempotencyKey",
+      "value": ""
+    },
+    {
+      "key": "orderId",
+      "value": ""
+    },
+    {
+      "key": "buyOrderId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Orders",
+      "item": [
+        {
+          "name": "Health check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "health"]
+            },
+            "description": "Open to everyone."
+          }
+        },
+        {
+          "name": "Create a BUY order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('orderId', pm.response.json().id);",
+                  "pm.test('splits 60/40', () => pm.expect(pm.response.json().lines.map((line) => line.amount)).to.eql([60, 40]));",
+                  "pm.collectionVariables.set('buyOrderKey', pm.collectionVariables.get('lastIdempotencyKey'));",
+                  "pm.collectionVariables.set('buyOrderId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "A new idempotency key is generated each time.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BUY\",\n  \"amount\": 100,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 40\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Retry the same order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 201', () => pm.response.to.have.status(201));",
+                  "pm.test('returns the original order', () => {",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('buyOrderId'));",
+                  "  pm.expect(pm.response.headers.get('Idempotent-Replayed')).to.eql('true');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{buyOrderKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "Same key and same body as \"Create a BUY order\": returns the same order.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BUY\",\n  \"amount\": 100,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 40\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create a SELL order with a market price",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 201', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('orderId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "The partner's price is used instead of $100.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"SELL\",\n  \"amount\": 100,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 40,\n      \"price\": 210.5\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "List past orders",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders?limit=10&offset=0",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Newest first."
+          }
+        },
+        {
+          "name": "Get one order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/{{orderId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders", "{{orderId}}"]
+            },
+            "description": "Uses the id of the last order created."
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Rejected requests",
+      "item": [
+        {
+          "name": "400 - no idempotency key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 400', () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BUY\",\n  \"amount\": 100,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 40\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "422 - weights do not add up to 100",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 422', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BUY\",\n  \"amount\": 100,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 30\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "422 - key reused for a different order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 422', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{buyOrderKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "Run \"Create a BUY order\" first. Sends its key again with a different amount.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BUY\",\n  \"amount\": 250,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 40\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "401 - not signed",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": ["pm.request.headers.remove('X-Signature');"]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "The signature is removed after signing."
+          }
+        },
+        {
+          "name": "401 - amount changed after signing",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.body.raw = pm.request.body.raw.replace('\"amount\": 100', '\"amount\": 999');"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Idempotency-Key",
+                "value": "{{$guid}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "v1", "orders"]
+            },
+            "description": "Signed for $100, sent with $999.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"type\": \"BUY\",\n  \"amount\": 100,\n  \"portfolio\": [\n    {\n      \"symbol\": \"AAPL\",\n      \"weight\": 60\n    },\n    {\n      \"symbol\": \"TSLA\",\n      \"weight\": 40\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "404 - unknown order",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('returns 404', () => pm.response.to.have.status(404));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/orders/3f0f7f0e-5f0c-4a53-9d5e-0d6f3c0e8a11",
+              "host": ["{{baseUrl}}"],
+              "path": [
+                "api",
+                "v1",
+                "orders",
+                "3f0f7f0e-5f0c-4a53-9d5e-0d6f3c0e8a11"
+              ]
+            },
+            "description": "Also returned for another partner's order."
+          }
+        }
+      ]
+    }
+  ]
+}

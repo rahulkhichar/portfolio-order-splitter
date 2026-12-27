@@ -138,6 +138,14 @@ Send the same `Idempotency-Key` when retrying after a timeout. The retry needs a
 | Same key, different order              | `422`, nothing is created                                                |
 | The first attempt was rejected (`4xx`) | The key was not used up, so it can be sent again                         |
 
+### Use Postman
+
+1. Start the server with the demo partner (section 3).
+2. In Postman, choose **Import** and select [postman/portfolio-order-splitter.postman_collection.json](postman/portfolio-order-splitter.postman_collection.json).
+3. Send the requests from top to bottom, or run the whole collection.
+
+The collection signs every request for you. To call as another partner, change `apiKey` and `secret` in the collection's variables.
+
 ### Create an order
 
 | Field                | Type   | Required | Rules                                                |
@@ -250,6 +258,7 @@ src/
   orders/     splitting, execution date, storage and API
   partners/   partner list and IP check
 scripts/      example partner client
+postman/      Postman collection
 test/         end-to-end tests
 ```
 
