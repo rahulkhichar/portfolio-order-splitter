@@ -10,7 +10,7 @@ When a user invests, somebody has to turn one amount into several orders:
 
 - How much money goes into each stock?
 - How many shares is that?
-- When can the order run, given that markets are closed on weekends?
+- When can the order run, given that markets close every evening and on weekends?
 
 This service answers those questions, so the robo-advisor (our partner) does not have to work them out.
 
@@ -23,7 +23,7 @@ A user invests **$100** in a portfolio of **60% AAPL** and **40% TSLA**. With bo
 | AAPL  | 60%    | $60    | $100  | 0.6    |
 | TSLA  | 40%    | $40    | $100  | 0.4    |
 
-If the order arrives on a Saturday, it should be executed on Monday.
+If the order arrives on a Saturday, or on a Friday after the market has closed, it should be executed on Monday.
 
 ## 2. What the service must do
 
@@ -77,7 +77,8 @@ Settings are environment variables or lines in the `.env` file. Only `PARTNERS` 
 | `PORT`                      | `3000`             | HTTP port                                                                   |
 | `QUANTITY_DECIMAL_PLACES`   | `3`                | Decimal places allowed in a share quantity, 0 to 8                          |
 | `DEFAULT_STOCK_PRICE`       | `100`              | Price in USD when the partner does not send one                             |
-| `MARKET_TIME_ZONE`          | `America/New_York` | Decides which day it is for the market                                      |
+| `MARKET_TIME_ZONE`          | `America/New_York` | Decides which day and time it is for the market                             |
+| `MARKET_CLOSE_TIME`         | `16:00`            | Orders from this time on (HH:mm) run on the next trading day                |
 | `PARTNERS`                  | none, required     | JSON list of partners, see [Partners](#partners)                            |
 | `SIGNATURE_MAX_AGE_SECONDS` | `300`              | How many seconds a signed request stays valid                               |
 | `TRUSTED_PROXIES`           | `0`                | Number of proxies in front of the API. With 0, `X-Forwarded-For` is ignored |
@@ -253,7 +254,7 @@ The response time of every request is logged to the console, including failed on
 3. **Check the idempotency key**. If the order already exists, return it and stop.
 4. **Split the amount** in whole cents (`order-splitter.ts`). Each stock's share is rounded down, then the leftover cents go, one each, to the stocks that lost the most. The parts always add up to the total.
 5. **Work out the shares**: amount ÷ price, rounded down, so an order never costs more than its amount.
-6. **Pick the execution date** (`execution-date.ts`): today from Monday to Friday, otherwise the next Monday, using the market's calendar day.
+6. **Pick the execution date** (`execution-date.ts`): today if it is a weekday and the market has not closed yet, otherwise the next weekday. The day and time are the market's.
 7. **Save** the order and its lines together in one transaction, then return them. A unique index on partner and idempotency key is the final guard against duplicates.
 
 ```text

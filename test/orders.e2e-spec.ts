@@ -64,6 +64,18 @@ describe('Orders (e2e)', () => {
       });
     });
 
+    it('moves an order placed after the close to the next trading day', async () => {
+      // Friday 20:00 in New York.
+      vi.useFakeTimers({
+        toFake: ['Date'],
+        now: new Date('2026-01-10T01:00:00Z'),
+      });
+
+      const response = await post(validOrder).expect(201);
+
+      expect(response.body).toMatchObject({ executionDate: '2026-01-12' });
+    });
+
     it('cleans up symbols', async () => {
       const response = await post({
         ...validOrder,

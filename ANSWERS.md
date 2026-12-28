@@ -19,8 +19,8 @@ Four decisions shaped the rest:
 - **Leftover cents** go to the stocks that lost the most in rounding, so the parts always add up to the total.
 - **Quantities are rounded down**, for both BUY and SELL. We never buy or sell more than the amount asked for. A small part of the amount can stay uninvested.
 - **An amount too small for any shares** rejects the whole order. A partly filled portfolio would no longer match the model.
-- **Execution is by day.** The brief only says that markets are open Monday to Friday, so the API returns a date. Opening hours and public holidays are not considered: an order on a holiday, or late on Friday, still gets that day's date.
-- **The market day** is taken from New York time, since the example uses US stocks. This is configurable.
+- **Execution is by day.** The brief only says that markets are open Monday to Friday, so the API returns a date. An order placed at or after 16:00 market time moves to the next trading day, because that day's market has closed. The close time is configurable. Public holidays and early closes are not considered, so an order on a holiday still gets that day's date.
+- **The market day and time** are taken from New York time, since the example uses US stocks. This is configurable.
 - **The currency** is always USD.
 - **SELL** uses the same split as BUY. The service does not know what the user owns, so it cannot check that they hold enough shares.
 - **The caller is a partner's server**, not the end customer, so a shared secret can be kept safe there.
@@ -33,7 +33,7 @@ Four decisions shaped the rest:
 - **Rounding.** Rounding each stock separately can lose or create a cent. Splitting in whole cents with the largest remainder method fixed it. A test checks 500 different totals.
 - **A paging bug.** `GET /orders?limit=2` returned one order. Sorting by a column of the joined lines made TypeORM apply the limit to lines instead of orders. The end-to-end test found it, and the lines are now sorted after loading.
 - **Duplicate orders.** Checking for the key before saving is not enough when two retries arrive together, so a unique index has the final word. SQLite in memory also has a single connection, where one failed transaction could undo another, so writes run one at a time.
-- **Time zones.** Saturday 02:00 in UTC is still Friday in New York. The code first finds the market's calendar day, then checks for the weekend.
+- **Time zones.** Saturday 02:00 in UTC is still Friday in New York. The code first finds the market's own day and time, then checks for the close and the weekend.
 
 ## 4. If you were to migrate your code to a fully functional production environment, what changes and controls would you put in place?
 
@@ -41,7 +41,7 @@ Four decisions shaped the rest:
 
 - PostgreSQL with migrations and `numeric` columns, instead of the in-memory database with an automatic schema. The write queue can then go, because the unique index already protects against duplicates across instances.
 - An expiry for idempotency keys, agreed with partners.
-- A real market calendar with holidays and opening hours, and live prices with a record of their source and time.
+- A real market calendar with holidays and early closes, and live prices with a record of their source and time.
 - A status for each order line (pending, filled, failed) once orders go to a broker.
 
 **Security**

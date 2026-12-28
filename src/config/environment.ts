@@ -6,6 +6,7 @@ import {
   IsNumber,
   IsString,
   IsTimeZone,
+  Matches,
   Max,
   Min,
   validateSync,
@@ -28,9 +29,15 @@ export class Environment {
   @Min(0.01)
   DEFAULT_STOCK_PRICE: number = 100;
 
-  /** Decides which calendar day it is for the market. */
+  /** Decides which day and time it is for the market. */
   @IsTimeZone()
   MARKET_TIME_ZONE: string = 'America/New_York';
+
+  /** Orders from this time on are executed on the next trading day. */
+  @Matches(/^([01]\d|2[0-3]):[0-5]\d$/, {
+    message: 'MARKET_CLOSE_TIME must be a time as HH:mm, for example 16:00',
+  })
+  MARKET_CLOSE_TIME: string = '16:00';
 
   /** JSON list of partners. No default, so the API can never start open. */
   @IsString()

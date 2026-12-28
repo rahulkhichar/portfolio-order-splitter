@@ -1,31 +1,56 @@
 const SUNDAY = 0;
 const SATURDAY = 6;
 
-/**
- * Returns the day (YYYY-MM-DD) on which an order can be executed: today if the
- * market is open today (Monday to Friday), otherwise the next Monday.
- * "Today" is the calendar day in the market's time zone, not the server's.
- */
-export function getExecutionDate(now: Date, marketTimeZone: string): string {
-  // From here on the date is only a calendar day, so plain UTC maths is safe.
-  const day = new Date(`${toCalendarDay(now, marketTimeZone)}T00:00:00Z`);
+export interface MarketHours {
+  /** IANA name, e.g. America/New_York. */
+  timeZone: string;
+  /** Local time in the market, as HH:mm. */
+  closeTime: string;
+}
 
+/**
+ * Returns the day (YYYY-MM-DD) on which an order can be executed: today if it
+ * is a weekday and the market has not closed yet, otherwise the next weekday.
+ * "Today" and the time are the market's, not the server's.
+ */
+export function getExecutionDate(now: Date, market: MarketHours): string {
+  const local = toMarketTime(now, market.timeZone);
+  // From here on the date is only a calendar day, so plain UTC maths is safe.
+  const day = new Date(`${local.day}T00:00:00Z`);
+
+  // Both times are HH:mm, so comparing them as text is correct.
+  if (local.time >= market.closeTime) {
+    addDays(day, 1);
+  }
   if (day.getUTCDay() === SATURDAY) {
-    day.setUTCDate(day.getUTCDate() + 2);
+    addDays(day, 2);
   } else if (day.getUTCDay() === SUNDAY) {
-    day.setUTCDate(day.getUTCDate() + 1);
+    addDays(day, 1);
   }
   return day.toISOString().slice(0, 10);
 }
 
-function toCalendarDay(date: Date, timeZone: string): string {
+function addDays(day: Date, count: number): void {
+  day.setUTCDate(day.getUTCDate() + count);
+}
+
+function toMarketTime(
+  date: Date,
+  timeZone: string,
+): { day: string; time: string } {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
   }).formatToParts(date);
   const valueOf = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value;
-  return `${valueOf('year')}-${valueOf('month')}-${valueOf('day')}`;
+  return {
+    day: `${valueOf('year')}-${valueOf('month')}-${valueOf('day')}`,
+    time: `${valueOf('hour')}:${valueOf('minute')}`,
+  };
 }

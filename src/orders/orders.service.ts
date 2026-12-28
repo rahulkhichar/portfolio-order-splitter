@@ -133,10 +133,10 @@ export class OrdersService {
       fingerprint,
       type: dto.type,
       amount: dto.amount.toString(),
-      executionDate: getExecutionDate(
-        now,
-        this.config.get('MARKET_TIME_ZONE', { infer: true }),
-      ),
+      executionDate: getExecutionDate(now, {
+        timeZone: this.config.get('MARKET_TIME_ZONE', { infer: true }),
+        closeTime: this.config.get('MARKET_CLOSE_TIME', { infer: true }),
+      }),
       createdAt: now,
       lines: this.split(dto).map((line) => ({
         symbol: line.symbol,
